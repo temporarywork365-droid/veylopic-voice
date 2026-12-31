@@ -1,6 +1,6 @@
-# Contributing to OpenFlow
+# Contributing to Veylopic Voice
 
-Thanks for helping. OpenFlow is a laptop dictation app: hold a hotkey, speak,
+Thanks for helping. Veylopic Voice is a laptop dictation app: hold a hotkey, speak,
 and cleaned text is typed into the focused field. Speech stays on the device.
 
 ## Development
@@ -32,4 +32,4 @@ cargo test --lib cleanup
 
 ## License
 
-New contributions are licensed under the [OpenFlow Personal Use License](LICENSE), unless a different license is expressly agreed with the contributor. Submit only material you have authority to license, preserve third-party notices, and identify any independent license. Earlier MIT grants are not altered.
+New contributions are licensed under the [Veylopic Voice Personal Use License](LICENSE), unless a different license is expressly agreed with the contributor. Submit only material you have authority to license, preserve third-party notices, and identify any independent license. Earlier MIT grants are not altered.

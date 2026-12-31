@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>OpenFlow uses the microphone to transcribe your speech on this computer. Audio never leaves the device.</string>
+  <string>Veylopic Voice uses the microphone to transcribe your speech on this computer. Audio never leaves the device.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>OpenFlow pastes dictated text into the app you are using.</string>
+  <string>Veylopic Voice pastes dictated text into the app you are using.</string>
 </dict>
 </plist>

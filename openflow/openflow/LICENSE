@@ -1,10 +1,10 @@
-OpenFlow Personal Use License
-Version 1.0 — effective for OpenFlow releases starting with 0.2.3
+Veylopic Voice Personal Use License (formerly OpenFlow)
+Version 1.0 — effective since OpenFlow v0.2.3, continuing under Veylopic Voice
 
 Copyright (c) 2026 OpenFlow contributors
 
 1. Scope and permitted use
-The OpenFlow-specific material newly made available under this license may
+The project-specific material newly made available under this license may
 be used free of charge by individuals for personal, non-commercial
 purposes, including installation, use, study and private modification.
 You may share non-commercial copies for those purposes provided you retain
@@ -16,7 +16,7 @@ prior written permission from its copyright holder(s). Commercial use
 includes use in a business or professional workflow, selling or licensing
 the software for a fee, monetized distribution, bundling it into a
 commercial product, and offering a paid service based on it. No rights to
-OpenFlow names, logos or trademarks are granted except as needed to
+Veylopic Voice or former OpenFlow names, logos or trademarks are granted except as needed to
 identify the project accurately.
 
 3. Earlier releases and third-party materials

@@ -63,6 +63,20 @@ mod tests {
             .contains("legacy-test-key"));
     }
     #[test]
+    fn auto_input_is_session_only_and_legacy_mode_resets() {
+        let dir = path("input-mode");
+        let mut s = settings::Settings::default();
+        assert_eq!(s.insert_mode, "review");
+        s.insert_mode = "type".into();
+        settings::save(&dir, &s).unwrap();
+        assert_eq!(settings::load(&dir).insert_mode, "review");
+        assert_eq!(s.insert_mode, "type");
+        std::fs::write(settings::settings_path(&dir), r#"{"insert_mode":"paste","hotkey":"Alt+Space"}"#).unwrap();
+        let migrated = settings::load(&dir);
+        assert_eq!(migrated.insert_mode, "review");
+        assert_eq!(migrated.hotkey, "Alt+Space");
+    }
+    #[test]
     fn history_roundtrip_and_delete() {
         let dir = path("hist");
         let h = history::History::open(&dir).unwrap();

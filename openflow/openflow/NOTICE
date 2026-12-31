@@ -1,8 +1,8 @@
-OpenFlow
+Veylopic Voice (formerly OpenFlow)
 Copyright (c) 2026 OpenFlow contributors
 
-OpenFlow-specific material licensed starting with v0.2.3 is governed by
-the OpenFlow Personal Use License. Prior MIT grants remain valid.
+Project-specific material licensed starting with v0.2.3 is governed by
+the Veylopic Voice Personal Use License. Prior MIT grants remain valid.
 Third-party components retain their own licenses.
 
 This product includes TinyASR, developed for Telegram and published by

@@ -54,7 +54,7 @@ impl Default for Settings {
             ai_tone: "casual".into(),
             launch_at_login: false,
             onboarding_done: false,
-            insert_mode: "type".into(),
+            insert_mode: "review".into(),
             history_enabled: true,
             dictionary: Vec::new(),
             replacements: Vec::new(),
@@ -73,7 +73,8 @@ pub fn load(dir: &Path) -> Settings {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     // Existing v0.1 keys were plaintext. Never retain one on disk in v0.2.
-    if !settings.ai_key.is_empty() || settings.ai_rewrite {
+    if !settings.ai_key.is_empty() || settings.ai_rewrite || settings.insert_mode != "review" {
+        settings.insert_mode = "review".into();
         settings.ai_key.clear();
         settings.ai_rewrite = false;
         if let Err(err) = save(dir, &settings) {
@@ -89,6 +90,7 @@ pub fn save(dir: &Path, settings: &Settings) -> anyhow::Result<()> {
     let tmp = path.with_extension("json.tmp");
     let mut persisted = settings.clone();
     persisted.ai_key.clear();
+    persisted.insert_mode = "review".into(); // explicit opt-in required each session
     persisted.ai_rewrite = false; // each session requires renewed opt-in
     fs::write(&tmp, serde_json::to_string_pretty(&persisted)?)?;
     fs::rename(tmp, path)?;

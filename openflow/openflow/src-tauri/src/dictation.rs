@@ -335,7 +335,9 @@ fn finish_pcm(
         "Ready to review".to_string()
     };
 
-    if do_insert && !text.is_empty() {
+    if do_insert && !text.is_empty() && matches!(settings.insert_mode.as_str(), "type" | "paste")
+        && app.state::<Arc<Mutex<Settings>>>().lock().insert_mode == settings.insert_mode
+    {
         // The overlay must not keep keyboard focus, or paste lands in the pill
         // instead of the app the user was typing in.
         show_overlay(app, false, false, 0.0, "", "");

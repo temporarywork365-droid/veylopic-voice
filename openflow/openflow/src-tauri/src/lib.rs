@@ -126,7 +126,7 @@ pub fn run() {
             open_privacy_settings
         ])
         .run(tauri::generate_context!())
-        .expect("error while running OpenFlow");
+        .expect("error while running Veylopic Voice");
 }
 
 fn app_data_dir(app: &AppHandle) -> PathBuf {
@@ -172,11 +172,11 @@ fn register_hotkey(app: &AppHandle, hotkey: &str) -> anyhow::Result<Shortcut> {
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Open OpenFlow", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Open Veylopic Voice", true, None::<&str>)?;
     let dictate = MenuItem::with_id(app, "dictate", "Start dictation", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &dictate, &quit])?;
-    let mut tray = TrayIconBuilder::new().menu(&menu).tooltip("OpenFlow");
+    let mut tray = TrayIconBuilder::new().menu(&menu).tooltip("Veylopic Voice");
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
@@ -277,6 +277,9 @@ fn save_settings(
     mut settings: Settings,
 ) -> Result<(), String> {
     let mut old_settings = state.lock();
+    if !matches!(settings.insert_mode.as_str(), "review" | "type" | "paste") {
+        return Err("Invalid insertion mode".into());
+    }
     if settings.ai_rewrite {
         if settings.ai_key.trim().is_empty() {
             if settings.ai_endpoint != old_settings.ai_endpoint {

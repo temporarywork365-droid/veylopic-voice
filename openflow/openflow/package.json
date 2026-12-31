@@ -1,9 +1,9 @@
 {
-  "name": "openflow",
+  "name": "veylopic-voice",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
-  "version": "0.2.3",
-  "description": "OpenFlow \u2014 offline voice dictation for laptops",
+  "version": "0.2.4",
+  "description": "Veylopic Voice \u2014 offline voice dictation for laptops",
   "type": "module",
   "scripts": {
     "dev": "vite",

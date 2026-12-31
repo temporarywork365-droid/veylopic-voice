@@ -127,7 +127,7 @@ pub(crate) fn download_pack_url(
         return Ok(());
     }
     let client = reqwest::blocking::Client::builder()
-        .user_agent("OpenFlow/0.2")
+        .user_agent("VeylopicVoice/0.2")
         .timeout(std::time::Duration::from_secs(300))
         .build()?;
     let gz_path = models_dir(app_dir).join(pack.file);

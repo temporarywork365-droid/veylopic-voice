@@ -31,6 +31,9 @@ pub fn insert_text(text: &str, mode: &str) -> anyhow::Result<()> {
     if mode == "type" {
         return type_text(text);
     }
+    if mode != "paste" {
+        anyhow::bail!("Automatic input is disabled");
+    }
     // Avoid replacing an image/file/unknown clipboard. Type instead, before any
     // paste has been dispatched. Never retry typing after an uncertain paste.
     let previous = with_clipboard(|clipboard| Ok(clipboard.get_text().ok()))?;

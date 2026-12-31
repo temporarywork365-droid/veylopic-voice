@@ -1,14 +1,14 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title OpenFlow 0.2 development launch
+title Veylopic Voice 0.2.4 development launch
 where node >nul 2>nul
 if errorlevel 1 goto prerequisites
 where cargo >nul 2>nul
 if errorlevel 1 goto prerequisites
 where rustc >nul 2>nul
 if errorlevel 1 goto prerequisites
-echo OpenFlow starts with no paid API or automatic model downloads.
+echo Veylopic Voice starts with no paid API or automatic model downloads.
 if not exist node_modules (
   call npm ci
   if errorlevel 1 goto failed
@@ -23,6 +23,6 @@ echo Official setup: https://v2.tauri.app/start/prerequisites/
 pause
 exit /b 1
 :failed
-echo OpenFlow development launch failed. See the error above and README.md.
+echo Veylopic Voice development launch failed. See the error above and README.md.
 pause
 exit /b 1
