@@ -21,6 +21,18 @@ fn rewrite(text: &str, settings: &Settings) -> anyhow::Result<String> {
         _ => "Rewrite the dictation in a natural casual tone.",
     };
     let endpoint = settings.ai_endpoint.trim_end_matches('/');
+    let parsed = reqwest::Url::parse(endpoint)?;
+    let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if parsed.scheme() != "https" && !(loopback && parsed.scheme() == "http") {
+        anyhow::bail!("AI rewrite endpoint must use HTTPS or loopback HTTP");
+    }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        anyhow::bail!("AI endpoint must be a plain base URL");
+    }
     let url = format!("{endpoint}/chat/completions");
     let body = serde_json::json!({
         "model": settings.ai_model,
@@ -31,6 +43,7 @@ fn rewrite(text: &str, settings: &Settings) -> anyhow::Result<String> {
         ]
     });
     let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(20))
         .build()?;
     let resp = client

@@ -1,0 +1,74 @@
+name: OpenFlow desktop checks
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: ['openflow-v0.2.1-review', 'main']
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: openflow-canary-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    working-directory: openflow/openflow
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: openflow/openflow/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run build
+      - name: Verified speech model fixtures
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "openflow-weights"
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          $urls = @{
+            "silero_vad.onnx.gz" = "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"
+            "tinypar.tpar.gz" = "cc84c450dd4e4fd84932e09f1e4154cced22ce2026a2e949d26ceeca072a4d50"
+            "en-ru-uk.tzf.gz" = "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"
+            "hi-mr-ur.tzf.gz" = "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed"
+          }
+          foreach ($entry in $urls.GetEnumerator()) {
+            $out = Join-Path $dir $entry.Key
+            $uri = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/" + $entry.Key
+            Invoke-WebRequest -Uri $uri -OutFile $out
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $out).Hash.ToLowerInvariant() -ne $entry.Value) { throw "Model checksum failed: $($entry.Key)" }
+          }
+          ("OPENFLOW_TEST_WEIGHTS=" + $dir) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Real Windows speech and backend regression tests
+        run: cargo test --manifest-path qa/core/Cargo.toml --locked --lib -- --test-threads=1
+      - name: Desktop Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+      - name: Build unsigned installer
+        run: npm run tauri build -- --bundles nsis,msi
+      - name: Launch smoke test (no recording or simulated typing)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $exe = Resolve-Path "src-tauri/target/release/openflow.exe"
+          $p = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+          try {
+            Start-Sleep -Seconds 12
+            if ($p.HasExited) { throw "OpenFlow exited early with code $($p.ExitCode)" }
+            Write-Output "Desktop process survived 12 seconds on Windows runner. Physical device/GUI interaction not tested."
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openflow-windows-unsigned
+          retention-days: 5
+          if-no-files-found: error
+          path: |
+            openflow/openflow/src-tauri/target/release/bundle/nsis/*.exe
+            openflow/openflow/src-tauri/target/release/bundle/msi/*.msi

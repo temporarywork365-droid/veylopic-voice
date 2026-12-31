@@ -24,7 +24,8 @@ let level = 0.15;
 function paint(next: number) {
   level = level * 0.65 + next * 0.35;
   [...wave.children].forEach((node, i) => {
-    const wobble = 0.35 + 0.65 * Math.abs(Math.sin(Date.now() / 180 + i * 0.55));
+    const wobble =
+      0.35 + 0.65 * Math.abs(Math.sin(Date.now() / 180 + i * 0.55));
     const h = 6 + Math.round(22 * Math.min(1, level * wobble + 0.08));
     (node as HTMLElement).style.height = `${h}px`;
   });
@@ -41,6 +42,10 @@ listen<OverlayState>("overlay", (event) => {
   pill.hidden = !s.visible;
   pill.classList.toggle("recording", s.recording);
   status.textContent = s.status || "Listening";
-  preview.textContent = s.preview?.trim() ? s.preview : s.recording ? "Speak naturally" : "";
+  preview.textContent = s.preview?.trim()
+    ? s.preview
+    : s.recording
+      ? "Speak naturally"
+      : "";
   if (s.level > 0) paint(s.level);
 });

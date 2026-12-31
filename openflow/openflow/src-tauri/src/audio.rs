@@ -38,7 +38,10 @@ impl Capture {
             }
         });
         match ready_rx.recv_timeout(std::time::Duration::from_secs(4)) {
-            Ok(Ok(())) => Ok(Self { stop, join: Some(join) }),
+            Ok(Ok(())) => Ok(Self {
+                stop,
+                join: Some(join),
+            }),
             Ok(Err(err)) => {
                 stop.store(true, Ordering::SeqCst);
                 let _ = join.join();
@@ -81,9 +84,30 @@ fn run_capture(
     let stop_cb = stop.clone();
 
     let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => build_stream::<f32>(&device, &config.clone().into(), channels, sample_rate, stop_cb, on_chunk)?,
-        cpal::SampleFormat::I16 => build_stream::<i16>(&device, &config.clone().into(), channels, sample_rate, stop_cb, on_chunk)?,
-        cpal::SampleFormat::U16 => build_stream::<u16>(&device, &config.clone().into(), channels, sample_rate, stop_cb, on_chunk)?,
+        cpal::SampleFormat::F32 => build_stream::<f32>(
+            &device,
+            &config.clone().into(),
+            channels,
+            sample_rate,
+            stop_cb,
+            on_chunk,
+        )?,
+        cpal::SampleFormat::I16 => build_stream::<i16>(
+            &device,
+            &config.clone().into(),
+            channels,
+            sample_rate,
+            stop_cb,
+            on_chunk,
+        )?,
+        cpal::SampleFormat::U16 => build_stream::<u16>(
+            &device,
+            &config.clone().into(),
+            channels,
+            sample_rate,
+            stop_cb,
+            on_chunk,
+        )?,
         other => anyhow::bail!("unsupported sample format {other:?}"),
     };
     stream.play()?;

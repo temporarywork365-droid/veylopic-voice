@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub hotkey: String,
     pub mode: DictationMode,
@@ -22,6 +23,7 @@ pub struct Settings {
     pub launch_at_login: bool,
     pub onboarding_done: bool,
     pub insert_mode: String,
+    pub history_enabled: bool,
     pub dictionary: Vec<String>,
     pub replacements: Vec<Replacement>,
 }
@@ -52,7 +54,8 @@ impl Default for Settings {
             ai_tone: "casual".into(),
             launch_at_login: false,
             onboarding_done: false,
-            insert_mode: "paste".into(),
+            insert_mode: "type".into(),
+            history_enabled: true,
             dictionary: Vec::new(),
             replacements: Vec::new(),
         }
@@ -65,17 +68,29 @@ pub fn settings_path(dir: &Path) -> PathBuf {
 
 pub fn load(dir: &Path) -> Settings {
     let path = settings_path(dir);
-    fs::read_to_string(path)
+    let mut settings: Settings = fs::read_to_string(&path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // Existing v0.1 keys were plaintext. Never retain one on disk in v0.2.
+    if !settings.ai_key.is_empty() || settings.ai_rewrite {
+        settings.ai_key.clear();
+        settings.ai_rewrite = false;
+        if let Err(err) = save(dir, &settings) {
+            log::warn!("Could not sanitize legacy settings: {err}");
+        }
+    }
+    settings
 }
 
 pub fn save(dir: &Path, settings: &Settings) -> anyhow::Result<()> {
     fs::create_dir_all(dir)?;
     let path = settings_path(dir);
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(settings)?)?;
+    let mut persisted = settings.clone();
+    persisted.ai_key.clear();
+    persisted.ai_rewrite = false; // each session requires renewed opt-in
+    fs::write(&tmp, serde_json::to_string_pretty(&persisted)?)?;
     fs::rename(tmp, path)?;
     Ok(())
 }

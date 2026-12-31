@@ -31,30 +31,32 @@ pub fn insert_text(text: &str, mode: &str) -> anyhow::Result<()> {
     if mode == "type" {
         return type_text(text);
     }
-    match paste_with_restore(text) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            log::warn!("paste failed ({err}); falling back to typing");
-            type_text(text)
-        }
+    // Avoid replacing an image/file/unknown clipboard. Type instead, before any
+    // paste has been dispatched. Never retry typing after an uncertain paste.
+    let previous = with_clipboard(|clipboard| Ok(clipboard.get_text().ok()))?;
+    match previous {
+        Some(previous) => paste_with_restore(text, previous),
+        None => type_text(text),
     }
 }
 
-fn paste_with_restore(text: &str) -> anyhow::Result<()> {
-    let previous = with_clipboard(|clipboard| Ok(clipboard.get_text().ok()))?;
+fn paste_with_restore(text: &str, previous: String) -> anyhow::Result<()> {
     with_clipboard(|clipboard| {
         clipboard.set_text(text.to_string())?;
         Ok(())
     })?;
     thread::sleep(Duration::from_millis(60));
-    send_paste()?;
+    let sent = send_paste();
     thread::sleep(Duration::from_millis(220));
-    if let Some(prev) = previous {
-        with_clipboard(|clipboard| {
-            clipboard.set_text(prev)?;
-            Ok(())
-        })?;
-    }
+    // Do not overwrite newer clipboard content copied during dispatch.
+    let restored = with_clipboard(|clipboard| {
+        if clipboard.get_text().ok().as_deref() == Some(text) {
+            clipboard.set_text(previous)?;
+        }
+        Ok(())
+    });
+    sent?;
+    restored?;
     Ok(())
 }
 
@@ -70,9 +72,13 @@ fn send_paste() -> anyhow::Result<()> {
     let modifier = Key::Meta;
     #[cfg(not(target_os = "macos"))]
     let modifier = Key::Control;
-    enigo.key(modifier, Direction::Press).map_err(|e| anyhow::anyhow!("{e}"))?;
-    enigo.key(Key::Unicode('v'), Direction::Click).map_err(|e| anyhow::anyhow!("{e}"))?;
-    enigo.key(modifier, Direction::Release).map_err(|e| anyhow::anyhow!("{e}"))?;
+    enigo
+        .key(modifier, Direction::Press)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let click = enigo.key(Key::Unicode('v'), Direction::Click);
+    let release = enigo.key(modifier, Direction::Release);
+    click.map_err(|e| anyhow::anyhow!("{e}"))?;
+    release.map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(())
 }
 

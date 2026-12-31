@@ -93,8 +93,14 @@ pub fn remove_fillers(text: &str) -> String {
         let next = filler_re()
             .replace_all(&current, |caps: &regex::Captures| {
                 let m = caps.get(0).unwrap().as_str();
-                let lead = m.chars().next().filter(|c| c.is_whitespace() || ",;:".contains(*c));
-                let trail = m.chars().last().filter(|c| c.is_whitespace() || ",.;:!?।".contains(*c));
+                let lead = m
+                    .chars()
+                    .next()
+                    .filter(|c| c.is_whitespace() || ",;:".contains(*c));
+                let trail = m
+                    .chars()
+                    .last()
+                    .filter(|c| c.is_whitespace() || ",.;:!?।".contains(*c));
                 match (lead, trail) {
                     (Some(l), Some(t)) if l != t || m.chars().count() > 2 => {
                         // Keep surrounding punctuation/space once.
@@ -151,7 +157,8 @@ pub fn apply_corrections(text: &str) -> String {
         .unwrap_or("no wait");
     let orig_idx = find_ci(text, marker).unwrap_or(idx);
     let before = text[..orig_idx].trim_end();
-    let after = text[orig_idx + marker.len()..].trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+    let after =
+        text[orig_idx + marker.len()..].trim_start_matches(|c: char| c == ',' || c.is_whitespace());
 
     if marker.contains("scratch") || marker.contains("delete") || marker.contains("strike") {
         return after.trim().to_string();
@@ -197,13 +204,19 @@ fn drop_last_phrase(before: &str) -> &str {
         return trimmed[..i].trim_end();
     }
     // Otherwise drop the last 1–4 words, keeping at least something if the utterance is long.
-    let words: Vec<(usize, &str)> = trimmed
-        .split_word_indices()
-        .collect();
+    let words: Vec<(usize, &str)> = trimmed.split_word_indices().collect();
     if words.len() <= 1 {
         return "";
     }
-    let drop = if words.len() > 6 { 3 } else { 1.max(words.len().saturating_sub(words.len().saturating_sub(2).max(1))) };
+    let drop = if words.len() > 6 {
+        3
+    } else {
+        1.max(
+            words
+                .len()
+                .saturating_sub(words.len().saturating_sub(2).max(1)),
+        )
+    };
     let drop = drop.min(words.len() - 1).max(1);
     let cut = words[words.len() - drop].0;
     trimmed[..cut].trim_end()
@@ -279,7 +292,11 @@ pub fn apply_formatting(text: &str) -> String {
     s = rebuilt;
     let _ = lower;
 
-    s = s.replace(" ,", ",").replace(" .", ".").replace(" ?", "?").replace(" !", "!");
+    s = s
+        .replace(" ,", ",")
+        .replace(" .", ".")
+        .replace(" ?", "?")
+        .replace(" !", "!");
     s = collapse_ws_keep_newlines(&s);
     s = capitalize_sentences(&s);
     let trimmed = s.trim();

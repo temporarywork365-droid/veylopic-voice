@@ -9,7 +9,7 @@ mod models;
 mod rewrite;
 mod settings;
 
-use dictation::{DictationHub, DictationDone};
+use dictation::{DictationDone, DictationHub};
 use history::{History, HistoryItem};
 use models::PackStatus;
 use parking_lot::Mutex;
@@ -23,13 +23,26 @@ use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+struct ActiveShortcut(Mutex<Option<Shortcut>>);
+
 pub fn run() {
     env_logger::init();
     tauri::Builder::default()
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--hidden"]),
+        ))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
+                .with_handler(|app, shortcut, event| {
+                    if let Some(active) = app.try_state::<ActiveShortcut>() {
+                        if active.0.lock().as_ref() != Some(shortcut) {
+                            return;
+                        }
+                    } else {
+                        return;
+                    }
                     match event.state() {
                         ShortcutState::Pressed => dictation::toggle_or_hold_press(app),
                         ShortcutState::Released => dictation::hold_release(app),
@@ -46,7 +59,14 @@ pub fn run() {
             app.manage(History::open(&dir)?);
             app.manage(Arc::new(DictationHub::new(dir.clone())));
 
-            register_hotkey(app.handle(), &loaded.hotkey)?;
+            let active = match register_hotkey(app.handle(), &loaded.hotkey) {
+                Ok(shortcut) => Some(shortcut),
+                Err(err) => {
+                    log::warn!("Hotkey unavailable: {err}");
+                    None
+                }
+            };
+            app.manage(ActiveShortcut(Mutex::new(active)));
             apply_autostart(app.handle(), loaded.launch_at_login);
             build_tray(app.handle())?;
 
@@ -74,16 +94,21 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            hotkey_status,
             save_settings,
             list_microphones,
             list_packs,
             download_pack,
             delete_pack,
+            pause_download,
+            import_pack,
             history_list,
             history_delete,
             history_clear,
             start_dictation,
             stop_dictation,
+            cancel_dictation,
+            export_text,
             dictate_sample,
             dictate_path,
             complete_onboarding,
@@ -97,9 +122,11 @@ pub fn run() {
 }
 
 fn app_data_dir(app: &AppHandle) -> PathBuf {
-    app.path()
-        .app_data_dir()
-        .unwrap_or_else(|_| dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("openflow"))
+    app.path().app_data_dir().unwrap_or_else(|_| {
+        dirs::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("openflow")
+    })
 }
 
 fn seed_dev_models(dir: &PathBuf) {
@@ -128,11 +155,12 @@ fn seed_dev_models(dir: &PathBuf) {
     }
 }
 
-fn register_hotkey(app: &AppHandle, hotkey: &str) -> anyhow::Result<()> {
-    let _ = app.global_shortcut().unregister_all();
-    let shortcut: Shortcut = hotkey.parse().map_err(|e| anyhow::anyhow!("invalid hotkey {hotkey}: {e}"))?;
-    app.global_shortcut().register(shortcut)?;
-    Ok(())
+fn register_hotkey(app: &AppHandle, hotkey: &str) -> anyhow::Result<Shortcut> {
+    let shortcut: Shortcut = hotkey
+        .parse()
+        .map_err(|e| anyhow::anyhow!("Invalid hotkey: {e}"))?;
+    app.global_shortcut().register(shortcut.clone())?;
+    Ok(shortcut)
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -140,9 +168,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let dictate = MenuItem::with_id(app, "dictate", "Start dictation", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &dictate, &quit])?;
-    let mut tray = TrayIconBuilder::new()
-        .menu(&menu)
-        .tooltip("OpenFlow");
+    let mut tray = TrayIconBuilder::new().menu(&menu).tooltip("OpenFlow");
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
@@ -154,12 +180,30 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     let _ = w.set_focus();
                 }
             }
-            "dictate" => dictation::toggle_or_hold_press(app),
+            "dictate" => {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let recording = app
+                        .state::<Arc<DictationHub>>()
+                        .recording
+                        .load(std::sync::atomic::Ordering::SeqCst);
+                    if recording {
+                        let _ = dictation::stop_recording(&app, true);
+                    } else if let Err(err) = dictation::start_recording(&app) {
+                        let _ = app.emit("dictation-error", err.to_string());
+                    }
+                });
+            }
             "quit" => app.exit(0),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
                 let app = tray.app_handle();
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.show();
@@ -172,8 +216,18 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 #[tauri::command]
-fn get_settings(state: tauri::State<Arc<Mutex<Settings>>>) -> Settings {
-    state.lock().clone()
+fn get_settings(state: tauri::State<Arc<Mutex<Settings>>>) -> serde_json::Value {
+    let mut settings = state.lock().clone();
+    let key_set = !settings.ai_key.is_empty();
+    settings.ai_key.clear();
+    let mut value = serde_json::to_value(settings).unwrap_or_default();
+    value["ai_key_set"] = serde_json::Value::Bool(key_set);
+    value
+}
+
+#[tauri::command]
+fn hotkey_status(active: tauri::State<ActiveShortcut>) -> bool {
+    active.0.lock().is_some()
 }
 
 #[tauri::command]
@@ -181,19 +235,72 @@ fn save_settings(
     app: AppHandle,
     dir: tauri::State<PathBuf>,
     state: tauri::State<Arc<Mutex<Settings>>>,
-    settings: Settings,
+    active: tauri::State<ActiveShortcut>,
+    mut settings: Settings,
 ) -> Result<(), String> {
-    settings::save(&dir, &settings).map_err(|e| e.to_string())?;
-    register_hotkey(&app, &settings.hotkey).map_err(|e| e.to_string())?;
+    let mut old_settings = state.lock();
+    if settings.ai_rewrite {
+        if settings.ai_key.trim().is_empty() {
+            if settings.ai_endpoint != old_settings.ai_endpoint {
+                return Err("Enter a key for the new endpoint".into());
+            }
+            settings.ai_key = old_settings.ai_key.clone();
+        }
+        if settings.ai_key.trim().is_empty() {
+            return Err("Enter an API key or disable AI rewrite".into());
+        }
+        let url = reqwest::Url::parse(settings.ai_endpoint.trim())
+            .map_err(|_| "Invalid endpoint URL".to_string())?;
+        let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+        if (url.scheme() != "https" && !(loopback && url.scheme() == "http"))
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("Use a plain HTTPS base URL, or loopback HTTP".into());
+        }
+    } else {
+        settings.ai_key.clear();
+    }
+    let requested: Shortcut = settings
+        .hotkey
+        .parse()
+        .map_err(|_| "Invalid hotkey. Use e.g. Control+Space or Alt+Space".to_string())?;
+    let mut current = active.0.lock();
+    let changed = current.as_ref() != Some(&requested);
+    // Never remove the current working shortcut until the new one has registered and settings are saved.
+    if changed {
+        app.global_shortcut()
+            .register(requested.clone())
+            .map_err(|e| format!("Hotkey unavailable: {e}"))?;
+    }
+    if let Err(err) = settings::save(&dir, &settings) {
+        if changed {
+            let _ = app.global_shortcut().unregister(requested);
+        }
+        return Err(err.to_string());
+    }
+    if changed {
+        if let Some(old) = current.take() {
+            let _ = app.global_shortcut().unregister(old);
+        }
+        *current = Some(requested);
+    }
+    drop(current);
     apply_autostart(&app, settings.launch_at_login);
-    *state.lock() = settings;
+    *old_settings = settings;
     let _ = app.emit("settings-changed", ());
     Ok(())
 }
 
 fn apply_autostart(app: &AppHandle, enabled: bool) {
     let manager = app.autolaunch();
-    let result = if enabled { manager.enable() } else { manager.disable() };
+    let result = if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
     if let Err(err) = result {
         log::warn!("launch at login: {err}");
     }
@@ -210,16 +317,57 @@ fn list_packs(dir: tauri::State<PathBuf>) -> Vec<PackStatus> {
 }
 
 #[tauri::command]
-async fn download_pack(app: AppHandle, dir: tauri::State<'_, PathBuf>, id: String) -> Result<(), String> {
+async fn download_pack(
+    app: AppHandle,
+    dir: tauri::State<'_, PathBuf>,
+    id: String,
+) -> Result<(), String> {
     let dir = dir.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || models::download_pack(&app, &dir, &id).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        models::download_pack(&app, &dir, &id).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn delete_pack(dir: tauri::State<PathBuf>, id: String) -> Result<(), String> {
-    models::delete_pack(&dir, &id).map_err(|e| e.to_string())
+fn pause_download(id: String) {
+    models::pause_pack(&id);
+}
+
+#[tauri::command]
+async fn import_pack(
+    app: AppHandle,
+    dir: tauri::State<'_, PathBuf>,
+    id: String,
+    path: String,
+) -> Result<(), String> {
+    let dir = dir.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let hub = app.state::<Arc<DictationHub>>();
+        let _transition = hub.transition.lock();
+        if hub.busy.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("Finish dictation before importing a pack".into());
+        }
+        let pack = catalog::find_pack(&id).ok_or_else(|| "Unknown pack".to_string())?;
+        models::import_local_gz(&dir, pack, std::path::Path::new(&path))
+            .map_err(|e| e.to_string())?;
+        *hub.engine.lock() = asr::Engine::new(dir);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn delete_pack(app: AppHandle, dir: tauri::State<PathBuf>, id: String) -> Result<(), String> {
+    let hub = app.state::<Arc<DictationHub>>();
+    let _transition = hub.transition.lock();
+    if hub.busy.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("Finish dictation before removing a pack".into());
+    }
+    models::delete_pack(&dir, &id).map_err(|e| e.to_string())?;
+    *hub.engine.lock() = asr::Engine::new(dir.inner().clone());
+    Ok(())
 }
 
 #[tauri::command]
@@ -239,16 +387,51 @@ fn history_clear(history: tauri::State<History>) -> Result<(), String> {
 
 #[tauri::command]
 async fn start_dictation(app: AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || dictation::start_recording(&app).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        dictation::start_recording(&app).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn stop_dictation(app: AppHandle) -> Result<Option<DictationDone>, String> {
-    tauri::async_runtime::spawn_blocking(move || dictation::stop_recording(&app, true).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+async fn stop_dictation(
+    app: AppHandle,
+    insert: Option<bool>,
+) -> Result<Option<DictationDone>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dictation::stop_recording(&app, insert.unwrap_or(false)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cancel_dictation(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dictation::cancel_recording(&app).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn export_text(path: String, text: String) -> Result<(), String> {
+    use std::io::Write;
+    let path = std::path::Path::new(&path);
+    if path
+        .extension()
+        .and_then(|x| x.to_str())
+        .map(|s| s.eq_ignore_ascii_case("txt"))
+        != Some(true)
+    {
+        return Err("Choose a .txt file path".into());
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    file.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -266,24 +449,41 @@ fn dictate_named_sample(app: &AppHandle, name: &str) -> Result<DictationDone, St
     };
     let path = app
         .path()
-        .resolve(format!("resources/samples/{file}"), tauri::path::BaseDirectory::Resource)
+        .resolve(
+            format!("resources/samples/{file}"),
+            tauri::path::BaseDirectory::Resource,
+        )
         .or_else(|_| {
-            Ok::<_, tauri::Error>(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/samples").join(file))
+            Ok::<_, tauri::Error>(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../resources/samples")
+                    .join(file),
+            )
         })
         .map_err(|e| e.to_string())?;
     let path = if path.is_file() {
         path
     } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/samples").join(file)
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../resources/samples")
+            .join(file)
     };
-    dictation::dictate_file(app, path.to_str().unwrap_or(""), true).map_err(|e| e.to_string())
+    let language = if name == "hindi" || name == "hinglish" {
+        "hi"
+    } else {
+        "en"
+    };
+    dictation::dictate_file(app, path.to_str().unwrap_or(""), Some(language), true)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn dictate_path(app: AppHandle, path: String, insert: bool) -> Result<DictationDone, String> {
-    tauri::async_runtime::spawn_blocking(move || dictation::dictate_file(&app, &path, insert).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+async fn dictate_path(app: AppHandle, path: String) -> Result<DictationDone, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dictation::dictate_file(&app, &path, None, false).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -292,6 +492,11 @@ fn complete_onboarding(
     state: tauri::State<Arc<Mutex<Settings>>>,
 ) -> Result<(), String> {
     let mut s = state.lock();
+    if !models::is_ready(&dir, catalog::find_pack("vad").unwrap())
+        || models::installed_languages(&dir).is_empty()
+    {
+        return Err("Install voice detection and a language pack first".into());
+    }
     s.onboarding_done = true;
     settings::save(&dir, &s).map_err(|e| e.to_string())
 }

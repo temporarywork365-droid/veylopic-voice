@@ -28,7 +28,8 @@ impl Engine {
         if self.vad.is_empty() {
             let vad_pack = catalog::find_pack("vad").unwrap();
             let path = models::unpacked_path(&self.app_dir, vad_pack);
-            self.vad = std::fs::read(&path).map_err(|_| anyhow::anyhow!("voice detection model is not installed"))?;
+            self.vad = std::fs::read(&path)
+                .map_err(|_| anyhow::anyhow!("voice detection model is not installed"))?;
         }
         if self.para.is_none() {
             let para_pack = catalog::find_pack("para").unwrap();
@@ -54,8 +55,20 @@ impl Engine {
 
     pub fn load_language(&mut self, lang: &str) -> anyhow::Result<String> {
         self.ensure_shared()?;
-        let pack = catalog::pack_for_language(lang)
+        let preferred = catalog::pack_for_language(lang)
             .ok_or_else(|| anyhow::anyhow!("no language pack for {lang}"))?;
+        let pack = if models::is_ready(&self.app_dir, preferred) {
+            preferred
+        } else {
+            let base = match lang {
+                "nb" | "nn" => "no",
+                other => other,
+            };
+            catalog::PACKS
+                .iter()
+                .find(|p| p.languages.contains(&base) && models::is_ready(&self.app_dir, p))
+                .unwrap_or(preferred)
+        };
         if !models::is_ready(&self.app_dir, pack) {
             anyhow::bail!("language pack {} is not installed", pack.label);
         }
@@ -68,7 +81,9 @@ impl Engine {
             if let Some(para) = &self.para {
                 let _ = models.set_para(Some(para));
             }
-            let threads = std::thread::available_parallelism().map(|n| n.get().min(4)).unwrap_or(2);
+            let threads = std::thread::available_parallelism()
+                .map(|n| n.get().min(4))
+                .unwrap_or(2);
             models.set_threads(threads);
             self.models = Some(models);
             self.pack_id = Some(pack.id.to_string());
@@ -85,7 +100,10 @@ impl Engine {
             .find(|c| c.eq_ignore_ascii_case(requested))
             .or_else(|| {
                 let base = requested.split(['-', '_']).next().unwrap_or(requested);
-                langs.iter().copied().find(|c| c.split(['-', '_']).next() == Some(base) || *c == base)
+                langs
+                    .iter()
+                    .copied()
+                    .find(|c| c.split(['-', '_']).next() == Some(base) || *c == base)
             })
             .unwrap_or(langs[0]);
         Ok(chosen.to_string())
@@ -144,7 +162,8 @@ pub fn start_session<'a>(
     lang: &str,
     dictionary: &[String],
 ) -> anyhow::Result<Session<'a>> {
-    let mut session = Session::new(models, lang, Options::default()).map_err(|e| anyhow::anyhow!(e))?;
+    let mut session =
+        Session::new(models, lang, Options::default()).map_err(|e| anyhow::anyhow!(e))?;
     if !dictionary.is_empty() {
         let phrases: Vec<&str> = dictionary.iter().map(|s| s.as_str()).collect();
         // score <= 0 selects TinyASR's default context boost.
@@ -176,23 +195,49 @@ pub fn transcribe_full(
 }
 
 pub fn read_wav_16k(path: &Path) -> anyhow::Result<Vec<f32>> {
+    if std::fs::metadata(path)?.len() > 128 * 1024 * 1024 {
+        anyhow::bail!("WAV file exceeds 128 MiB");
+    }
     let mut reader = hound::WavReader::open(path)?;
     let spec = reader.spec();
+    if spec.sample_rate == 0
+        || spec.sample_rate > 192_000
+        || spec.channels == 0
+        || spec.channels > 8
+        || spec.bits_per_sample == 0
+        || reader.duration() as u64 > spec.sample_rate as u64 * 600
+    {
+        anyhow::bail!("WAV must be valid and at most 10 minutes long");
+    }
     let samples: Vec<f32> = match spec.sample_format {
         hound::SampleFormat::Int => {
             let max = (1i64 << (spec.bits_per_sample - 1)) as f32;
             reader
                 .samples::<i32>()
-                .map(|s| s.unwrap_or(0) as f32 / max)
-                .collect()
+                .map(|s| s.map(|v| v as f32 / max))
+                .collect::<Result<Vec<_>, _>>()?
         }
-        hound::SampleFormat::Float => reader.samples::<f32>().map(|s| s.unwrap_or(0.0)).collect(),
+        hound::SampleFormat::Float => reader
+            .samples::<f32>()
+            .map(|s| {
+                s.map(|v| {
+                    if v.is_finite() {
+                        v.clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?,
     };
     let ch = spec.channels.max(1) as usize;
     let mono: Vec<f32> = if ch == 1 {
         samples
     } else {
-        samples.chunks(ch).map(|c| c.iter().sum::<f32>() / ch as f32).collect()
+        samples
+            .chunks(ch)
+            .map(|c| c.iter().sum::<f32>() / ch as f32)
+            .collect()
     };
     Ok(resample(&mono, spec.sample_rate, 16_000))
 }
@@ -200,6 +245,9 @@ pub fn read_wav_16k(path: &Path) -> anyhow::Result<Vec<f32>> {
 pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
     if from == to || input.is_empty() {
         return input.to_vec();
+    }
+    if from == 0 || to == 0 {
+        return Vec::new();
     }
     let ratio = from as f64 / to as f64;
     let n = ((input.len() as f64) / ratio).floor() as usize;

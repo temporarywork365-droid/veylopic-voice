@@ -22,7 +22,8 @@ impl History {
         std::fs::create_dir_all(dir)?;
         let conn = Connection::open(dir.join("history.sqlite"))?;
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS dictations (
+            "PRAGMA secure_delete = ON;
+             CREATE TABLE IF NOT EXISTS dictations (
                 id TEXT PRIMARY KEY,
                 created_at TEXT NOT NULL,
                 text TEXT NOT NULL,
@@ -32,7 +33,9 @@ impl History {
             );
             CREATE INDEX IF NOT EXISTS idx_dictations_created ON dictations(created_at DESC);",
         )?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
     }
 
     pub fn insert(&self, item: &HistoryItem) -> anyhow::Result<()> {
@@ -40,7 +43,14 @@ impl History {
         conn.execute(
             "INSERT INTO dictations (id, created_at, text, raw_text, language, duration_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![item.id, item.created_at, item.text, item.raw_text, item.language, item.duration_ms],
+            params![
+                item.id,
+                item.created_at,
+                item.text,
+                item.raw_text,
+                item.language,
+                item.duration_ms
+            ],
         )?;
         Ok(())
     }
