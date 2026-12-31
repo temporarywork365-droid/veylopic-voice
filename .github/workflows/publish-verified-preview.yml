@@ -1,0 +1,98 @@
+name: Publish verified Intel Mac and Linux preview
+on:
+  push:
+    branches: [openflow-v0.2.1-review]
+    paths: ['.github/workflows/publish-verified-preview.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: veylopic-voice-cross-preview
+  cancel-in-progress: true
+env:
+  PREVIEW_SHA: a612ce0aa40b1c6c3a71606e3ccf464cdb9901de
+  PREVIEW_TAG: v0.2.4-preview
+  SOURCE_RUN: '52988802155'
+  SOURCE_HEAD: a3271b49a29f8af1b4d39f9db8f5dde28a72ec04
+jobs:
+  publish:
+    name: Publish previously verified Linux and Intel Mac only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Verify exact source run, successful native tests and artifact identities
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/attempts/1/jobs" > jobs.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts" > artifacts.json
+          python3 - <<'PY'
+          import json,os
+          run=json.load(open('run.json')); jobs=json.load(open('jobs.json'))['jobs']; artifacts=json.load(open('artifacts.json'))['artifacts']
+          assert run['head_sha']==os.environ['SOURCE_HEAD']
+          common=['Verify release source and architecture','Run npm run build','Verify exact pinned speech model fixtures','Real speech and backend regression tests','Desktop Rust tests','Collect exact tested installer files and checksums','Run actions/upload-artifact@v4']
+          for job_id, name, required in [
+            (164065861586,'Build and test Linux x64',['Build Linux packages','Install Debian package and verify three native WebView launches','Extract AppImage and verify three native WebView launches']),
+            (164065861470,'Build and test macOS Intel',['Build ad-hoc signed, non-notarized macOS DMG','Mount DMG and verify three native WebView launches'])]:
+            j=next(x for x in jobs if x['id']==job_id and x['name']==name)
+            assert j['conclusion']=='success'
+            successful={s['name'] for s in j['steps'] if s['conclusion']=='success'}
+            assert set(common+required)<=successful
+          for aid,name,digest in [
+            (18339453564,'veylopic-voice-preview-linux-x64','sha256:7772df53d0abf66352bad7181f9082010d8c2741462ea4920f4d42f82198411f'),
+            (18340817148,'veylopic-voice-preview-macos-x64','sha256:c6b0853b70b971e5c4bd568ff1fd4eb5dfffb33ed1243859d8f4aaf12d881e01')]:
+            a=next(x for x in artifacts if x['id']==aid and x['name']==name)
+            assert a['digest']==digest and not a['expired']
+          PY
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$PREVIEW_TAG" --jq .object.sha)" = "$PREVIEW_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIEW_TAG" --jq '.draft == false and .prerelease == true')" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIEW_TAG" --jq '.assets[] | select(.name == "veylopic-voice-v0.2.4-windows-unsigned.zip") | .digest')" = "sha256:f9ff2165183c245d49805ddb0260a44ca110f81c26f1729b1022cabf7ecf28bb"
+      - uses: actions/download-artifact@v4
+        with:
+          name: veylopic-voice-preview-linux-x64
+          path: assets
+          repository: ${{ github.repository }}
+          run-id: 52988802155
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: veylopic-voice-preview-macos-x64
+          path: assets
+          repository: ${{ github.repository }}
+          run-id: 52988802155
+          github-token: ${{ github.token }}
+      - name: Verify checksums and publish only the three requested packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd assets
+          python3 - <<'PY'
+          import pathlib
+          expected={'veylopic-voice-v0.2.4-linux-x64.deb','veylopic-voice-v0.2.4-linux-x64.AppImage','veylopic-voice-v0.2.4-macos-x64.dmg','SHA256SUMS-linux-x64.txt','SHA256SUMS-macos-x64.txt'}
+          assert {p.name for p in pathlib.Path('.').iterdir()}==expected
+          PY
+          sha256sum -c SHA256SUMS-linux-x64.txt SHA256SUMS-macos-x64.txt
+          cat SHA256SUMS-linux-x64.txt SHA256SUMS-macos-x64.txt > veylopic-voice-v0.2.4-mac-intel-linux-SHA256SUMS.txt
+          for file in veylopic-voice-v0.2.4-linux-x64.deb veylopic-voice-v0.2.4-linux-x64.AppImage veylopic-voice-v0.2.4-macos-x64.dmg veylopic-voice-v0.2.4-mac-intel-linux-SHA256SUMS.txt; do
+            test -s "$file"
+            digest="sha256:$(sha256sum "$file" | cut -d ' ' -f1)"
+            previous="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIEW_TAG" --jq ".assets[] | select(.name == \"$file\") | .digest")"
+            if [ -z "$previous" ]; then gh release upload "$PREVIEW_TAG" "$file" --repo "$GITHUB_REPOSITORY"; else test "$previous" = "$digest"; fi
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIEW_TAG" --jq ".assets[] | select(.name == \"$file\") | .digest")" = "$digest"
+          done
+          gh release view "$PREVIEW_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+          python3 - <<'PY'
+          import os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'notes.md'; old=p.read_text()
+          marker='## macOS Intel and Linux preview downloads'
+          assert '## macOS and Linux preview downloads' not in old
+          if marker not in old:
+              p.write_text(old+'\n\n'+marker+'\n\n- macOS Intel: `veylopic-voice-v0.2.4-macos-x64.dmg` (Apple Silicon native package deferred).\n- Linux x86-64 (Ubuntu 22.04 build): `veylopic-voice-v0.2.4-linux-x64.deb` or `.AppImage`. Choose one.\n- SHA-256 values: `veylopic-voice-v0.2.4-mac-intel-linux-SHA256SUMS.txt`. Verify downloads before use.\n\nThese bundles use the same exact release source commit as Windows. Speech/backend and Rust regression tests plus three actual native startup launches per package passed in hosted CI. Physical microphones, global shortcuts, target-field insertion and upgrades remain unverified. macOS is ad-hoc signed, not Developer ID signed or notarized. Linux startup was tested under X11; Wayland and other distributions remain unverified.\n')
+          PY
+          gh release edit "$PREVIEW_TAG" --repo "$GITHUB_REPOSITORY" --title 'Veylopic Voice v0.2.4 — Desktop Preview' --notes-file "$RUNNER_TEMP/notes.md" --prerelease
