@@ -1,0 +1,51 @@
+[package]
+name = "openflow"
+version = "0.1.0"
+description = "OpenFlow — offline voice dictation for laptops"
+authors = ["OpenFlow contributors"]
+edition = "2021"
+license = "MIT"
+rust-version = "1.92"
+
+[lib]
+name = "openflow_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "openflow"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.1", features = ["tray-icon", "image-png", "macos-private-api"] }
+tauri-plugin-global-shortcut = "2.4"
+tauri-plugin-autostart = "2.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
+cpal = "0.15"
+hound = "3.5"
+flate2 = "1"
+sha2 = "0.10"
+hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking", "stream", "json"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+arboard = "3"
+enigo = "0.3"
+parking_lot = "0.12"
+anyhow = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+dirs = "6"
+once_cell = "1"
+regex = "1"
+log = "0.4"
+env_logger = "0.11"
+
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

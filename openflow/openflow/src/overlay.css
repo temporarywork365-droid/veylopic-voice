@@ -1,0 +1,76 @@
+@import "@fontsource/source-sans-3/400.css";
+@import "@fontsource/source-sans-3/600.css";
+@import "@fontsource/noto-sans-devanagari/400.css";
+
+html, body {
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: "Source Sans 3", "Noto Sans Devanagari", sans-serif;
+}
+
+.pill {
+  margin: 10px;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px 0 12px;
+  border-radius: 999px;
+  background: rgba(18, 36, 34, 0.92);
+  color: #f6efe4;
+  box-shadow: 0 10px 30px rgba(8, 16, 15, 0.28);
+  border: 1px solid rgba(243, 230, 208, 0.12);
+  backdrop-filter: blur(16px);
+}
+
+.mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 35% 35%, #f3e6d0, #d08a4c 55%, #123c3a 56%);
+  flex: none;
+}
+
+.wave {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 32px;
+  width: 92px;
+  flex: none;
+}
+
+.wave span {
+  display: block;
+  width: 3px;
+  border-radius: 99px;
+  background: #e7b27a;
+  height: 8px;
+  transition: height 80ms linear;
+}
+
+.copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.status {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #d7c4a8;
+}
+
+.preview {
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #fffaf3;
+}
+
+.pill.recording .mark {
+  box-shadow: 0 0 0 4px rgba(208, 138, 76, 0.25);
+}

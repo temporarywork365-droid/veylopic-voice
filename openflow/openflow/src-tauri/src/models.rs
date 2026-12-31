@@ -1,0 +1,180 @@
+use crate::catalog::{self, PackInfo, PackKind};
+use flate2::read::GzDecoder;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PackStatus {
+    pub id: String,
+    pub label: String,
+    pub file: String,
+    pub languages: Vec<String>,
+    pub bytes: u64,
+    pub size_label: String,
+    pub kind: PackKind,
+    pub installed: bool,
+    pub sha256: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct DownloadProgress {
+    pub id: String,
+    pub received: u64,
+    pub total: u64,
+    pub phase: String,
+}
+
+pub fn models_dir(app_dir: &Path) -> PathBuf {
+    app_dir.join("models")
+}
+
+pub fn status_list(app_dir: &Path) -> Vec<PackStatus> {
+    catalog::all_files()
+        .map(|p| PackStatus {
+            id: p.id.to_string(),
+            label: p.label.to_string(),
+            file: p.file.to_string(),
+            languages: p.languages.iter().map(|s| s.to_string()).collect(),
+            bytes: p.bytes,
+            size_label: catalog::size_label(if p.bytes > 0 { p.bytes } else { file_size_guess(p) }),
+            kind: p.kind,
+            installed: is_ready(app_dir, p),
+            sha256: p.sha256.to_string(),
+        })
+        .collect()
+}
+
+fn file_size_guess(p: &PackInfo) -> u64 {
+    if p.bytes > 0 {
+        p.bytes
+    } else {
+        34_000_000
+    }
+}
+
+pub fn unpacked_path(app_dir: &Path, pack: &PackInfo) -> PathBuf {
+    let name = pack.file.trim_end_matches(".gz");
+    models_dir(app_dir).join(name)
+}
+
+pub fn is_ready(app_dir: &Path, pack: &PackInfo) -> bool {
+    unpacked_path(app_dir, pack).is_file()
+}
+
+pub fn installed_languages(app_dir: &Path) -> Vec<String> {
+    let mut langs = Vec::new();
+    for p in catalog::PACKS {
+        if is_ready(app_dir, p) {
+            for l in p.languages {
+                if !langs.iter().any(|x| x == l) {
+                    langs.push((*l).to_string());
+                }
+            }
+            if p.languages.iter().any(|l| *l == "no") {
+                for alias in ["nb", "nn"] {
+                    if !langs.iter().any(|x| x == alias) {
+                        langs.push(alias.to_string());
+                    }
+                }
+            }
+        }
+    }
+    langs
+}
+
+pub fn download_pack(app: &AppHandle, app_dir: &Path, id: &str) -> anyhow::Result<()> {
+    let pack = catalog::find_pack(id).ok_or_else(|| anyhow::anyhow!("unknown pack {id}"))?;
+    fs::create_dir_all(models_dir(app_dir))?;
+    if is_ready(app_dir, pack) {
+        emit(app, id, 1, 1, "ready");
+        return Ok(());
+    }
+    let url = format!("{}/{}", catalog::HF_BASE, pack.file);
+    emit(app, id, 0, pack.bytes.max(1), "download");
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("OpenFlow/0.1 (https://github.com/openflow)")
+        .timeout(std::time::Duration::from_secs(300))
+        .build()?;
+    let mut resp = client.get(&url).send()?.error_for_status()?;
+    let total = resp.content_length().unwrap_or(pack.bytes);
+    let gz_path = models_dir(app_dir).join(pack.file);
+    let tmp = gz_path.with_extension("gz.part");
+    let mut file = File::create(&tmp)?;
+    let mut hasher = Sha256::new();
+    let mut received = 0u64;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = resp.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])?;
+        hasher.update(&buf[..n]);
+        received += n as u64;
+        emit(app, id, received, total.max(1), "download");
+    }
+    file.flush()?;
+    drop(file);
+    let digest = hex::encode(hasher.finalize());
+    if digest != pack.sha256 {
+        let _ = fs::remove_file(&tmp);
+        anyhow::bail!("checksum mismatch for {}: got {digest}", pack.file);
+    }
+    fs::rename(&tmp, &gz_path)?;
+    emit(app, id, received, total.max(1), "unpack");
+    gunzip_to(&gz_path, &unpacked_path(app_dir, pack))?;
+    let _ = fs::remove_file(&gz_path);
+    emit(app, id, 1, 1, "ready");
+    Ok(())
+}
+
+pub fn import_local_gz(app_dir: &Path, pack: &PackInfo, gz_path: &Path) -> anyhow::Result<()> {
+    fs::create_dir_all(models_dir(app_dir))?;
+    let bytes = fs::read(gz_path)?;
+    let digest = hex::encode(Sha256::digest(&bytes));
+    if digest != pack.sha256 {
+        anyhow::bail!("checksum mismatch importing {}", pack.file);
+    }
+    gunzip_bytes(&bytes, &unpacked_path(app_dir, pack))?;
+    Ok(())
+}
+
+fn gunzip_to(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    let bytes = fs::read(src)?;
+    gunzip_bytes(&bytes, dest)
+}
+
+fn gunzip_bytes(bytes: &[u8], dest: &Path) -> anyhow::Result<()> {
+    let mut decoder = GzDecoder::new(bytes);
+    let mut out = Vec::new();
+    decoder.read_to_end(&mut out)?;
+    let tmp = dest.with_extension("part");
+    fs::write(&tmp, out)?;
+    fs::rename(tmp, dest)?;
+    Ok(())
+}
+
+fn emit(app: &AppHandle, id: &str, received: u64, total: u64, phase: &str) {
+    let _ = app.emit(
+        "download-progress",
+        DownloadProgress {
+            id: id.to_string(),
+            received,
+            total,
+            phase: phase.to_string(),
+        },
+    );
+}
+
+pub fn delete_pack(app_dir: &Path, id: &str) -> anyhow::Result<()> {
+    let pack = catalog::find_pack(id).ok_or_else(|| anyhow::anyhow!("unknown pack {id}"))?;
+    let path = unpacked_path(app_dir, pack);
+    if path.exists() {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}

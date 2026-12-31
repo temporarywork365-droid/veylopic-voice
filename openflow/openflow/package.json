@@ -1,0 +1,24 @@
+{
+  "name": "openflow",
+  "private": true,
+  "version": "0.1.0",
+  "description": "OpenFlow — offline voice dictation for laptops",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@fontsource/fraunces": "^5.2.8",
+    "@fontsource/source-sans-3": "^5.2.8",
+    "@fontsource/noto-sans-devanagari": "^5.2.8"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.4"
+  }
+}
