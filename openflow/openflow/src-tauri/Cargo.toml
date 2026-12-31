@@ -1,10 +1,10 @@
 [package]
 name = "openflow"
-version = "0.2.2"
+version = "0.2.3"
 description = "OpenFlow — offline voice dictation for laptops"
 authors = ["OpenFlow contributors"]
 edition = "2021"
-license = "MIT"
+license-file = "../LICENSE"
 rust-version = "1.97"
 
 [lib]

@@ -67,7 +67,7 @@ jobs:
               }
               if (!(Test-Path -LiteralPath $marker)) { throw "OpenFlow UI never completed the native IPC handshake" }
               $ready = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
-              if ($ready.pid -ne $p.Id -or $ready.version -ne "0.2.2" -or $ready.frontendReady -ne $true) { throw "Incorrect startup handshake" }
+              if ($ready.pid -ne $p.Id -or $ready.version -ne "0.2.3" -or $ready.frontendReady -ne $true) { throw "Incorrect startup handshake" }
               Start-Sleep -Seconds 2
               if ($p.HasExited) { throw "OpenFlow exited after UI handshake" }
               Write-Output "Native UI boot $i passed (PID $($p.Id)); microphone and typing not exercised."
@@ -79,7 +79,7 @@ jobs:
           Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         with:
-          name: openflow-v0.2.2-windows-unsigned
+          name: openflow-v0.2.3-windows-unsigned
           retention-days: 5
           if-no-files-found: error
           path: |

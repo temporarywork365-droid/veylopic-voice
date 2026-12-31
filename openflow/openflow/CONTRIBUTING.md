@@ -32,4 +32,4 @@ cargo test --lib cleanup
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the MIT License.
+New contributions are licensed under the [OpenFlow Personal Use License](LICENSE), unless a different license is expressly agreed with the contributor. Submit only material you have authority to license, preserve third-party notices, and identify any independent license. Earlier MIT grants are not altered.

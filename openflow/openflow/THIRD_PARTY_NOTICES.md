@@ -1,6 +1,6 @@
 # Third-party notices
 
-OpenFlow itself is MIT-licensed. It depends on the projects below.
+OpenFlow-specific newly licensed material from v0.2.3 is subject to the Personal Use License. Earlier MIT grants remain valid. The following third-party components retain their independent licenses without additional restriction.
 
 ## TinyASR
 

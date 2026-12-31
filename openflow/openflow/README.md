@@ -1,8 +1,12 @@
-# OpenFlow 0.2.2 — Voice workspace
+# OpenFlow 0.2.3 — Voice workspace
 
-A local-first, open-source Tauri desktop dictation app. Hold the global shortcut in a target app, speak, then release. Or record **inside OpenFlow** and review your editable draft before copying/exporting. English, Hindi and Hinglish use Telegram's TinyASR on the CPU. Audio does not leave the computer.
+A local-first, source-available Tauri desktop dictation app. Hold the global shortcut in a target app, speak, then release. Or record **inside OpenFlow** and review your editable draft before copying/exporting. English, Hindi and Hinglish use Telegram's TinyASR on the CPU. Audio does not leave the computer.
+
+**Free for personal use only. Commercial use requires prior written permission for OpenFlow-specific material licensed from v0.2.3.** Previously MIT-licensed material and independent third-party license rights remain intact. See [LICENSE](LICENSE).
 
 ## What's new
+
+- 0.2.3: Personal-use license applies to newly licensed OpenFlow-specific material; no change to speech engine or startup behavior.
 
 - 0.2.2: Desktop startup state is registered before loading either webview. Actual native frontend completion is checked by the Windows workflow, including settings, model catalog, event listeners and a readiness IPC acknowledgement. Physical microphone and external app typing still require real device tests.
 
@@ -55,4 +59,4 @@ History is local SQLite and can be paused or cleared. The transcript box remains
 
 ## Rights
 
-OpenFlow: MIT. TinyASR code and model weights: Apache-2.0 (pinned post-relicensing revision), Silero VAD: MIT, fonts: OFL; bundled sample clips have separate rights. See LICENSE, NOTICE, THIRD_PARTY_NOTICES.md. This is not an official Telegram product.
+OpenFlow v0.2.3 and later: [Personal Use License](LICENSE) for newly licensed OpenFlow-specific material. Free for personal non-commercial use; commercial use requires separate written permission. Prior MIT grants and [v0.2.2 and earlier](LICENSE-MIT-PRIOR) remain unaffected. TinyASR code and model weights: Apache-2.0, Silero VAD: MIT, fonts: OFL; bundled sample clips have separate rights. See NOTICE and THIRD_PARTY_NOTICES.md. This is not an official Telegram product.

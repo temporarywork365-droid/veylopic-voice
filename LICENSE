@@ -1,0 +1,43 @@
+OpenFlow Personal Use License
+Version 1.0 — effective for OpenFlow releases starting with 0.2.3
+
+Copyright (c) 2026 OpenFlow contributors
+
+1. Scope and permitted use
+The OpenFlow-specific material newly made available under this license may
+be used free of charge by individuals for personal, non-commercial
+purposes, including installation, use, study and private modification.
+You may share non-commercial copies for those purposes provided you retain
+this license, applicable notices and identify your modifications.
+
+2. Commercial use
+Commercial use of material licensed here is not permitted without separate
+prior written permission from its copyright holder(s). Commercial use
+includes use in a business or professional workflow, selling or licensing
+the software for a fee, monetized distribution, bundling it into a
+commercial product, and offering a paid service based on it. No rights to
+OpenFlow names, logos or trademarks are granted except as needed to
+identify the project accurately.
+
+3. Earlier releases and third-party materials
+This license applies only from version 0.2.3, only to material within the
+copyright holder(s)' authority to license on these terms. It does not
+revoke, restrict, or replace rights already granted under the MIT License
+for material previously released under that license, including versions
+0.2.2 and earlier. The earlier MIT text is retained in the app source directory’s LICENSE-MIT-PRIOR
+and the prior source remains available in its original Git history.
+
+TinyASR code and model weights (Apache-2.0), Silero VAD (MIT), fonts
+(OFL), sample recordings and other third-party components retain their
+original licenses. Nothing in this license limits the independent rights
+granted by those licenses. See NOTICE and THIRD_PARTY_NOTICES.md in the app source directory.
+
+4. Disclaimer
+THE SOFTWARE IS PROVIDED AS IS, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING FITNESS FOR A PARTICULAR PURPOSE, MERCHANTABILITY OR
+NONINFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE
+COPYRIGHT HOLDERS AND CONTRIBUTORS SHALL NOT BE LIABLE FOR CLAIMS OR
+DAMAGES ARISING FROM USE OF THE SOFTWARE.
+
+For commercial permission, contact the copyright holder(s) through
+https://github.com/temporarywork365-droid/openflow.
