@@ -54,10 +54,13 @@ pub fn run() {
             let dir = app_data_dir(app.handle());
             std::fs::create_dir_all(&dir)?;
             let loaded = settings::load(&dir);
+            // Register every IPC-managed type before either webview can load its JS.
+            // Auto-created Tauri windows can issue get_settings before setup completes.
             app.manage(dir.clone());
             app.manage(Arc::new(Mutex::new(loaded.clone())));
             app.manage(History::open(&dir)?);
             app.manage(Arc::new(DictationHub::new(dir.clone())));
+            app.manage(ActiveShortcut(Mutex::new(None)));
 
             let active = match register_hotkey(app.handle(), &loaded.hotkey) {
                 Ok(shortcut) => Some(shortcut),
@@ -66,34 +69,39 @@ pub fn run() {
                     None
                 }
             };
-            app.manage(ActiveShortcut(Mutex::new(active)));
+            *app.state::<ActiveShortcut>().0.lock() = active;
             apply_autostart(app.handle(), loaded.launch_at_login);
-            build_tray(app.handle())?;
-
-            if let Some(main) = app.get_webview_window("main") {
-                let handle = app.handle().clone();
-                main.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        if let Some(w) = handle.get_webview_window("main") {
-                            let _ = w.hide();
-                        }
-                    }
-                });
-            }
-
-            // First launch: seed English + Hindi packs from a local cache if present (dev / offline).
             seed_dev_models(&dir);
 
-            if std::env::args().any(|a| a == "--hidden") {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.hide();
+            // Create the overlay first, then the main workspace, using the original
+            // config (geometry, URL, transparency and capabilities stay intact).
+            let config = &app.config().app.windows;
+            let overlay_config = config.iter().find(|w| w.label == "overlay")
+                .ok_or_else(|| anyhow::anyhow!("Missing overlay window configuration"))?;
+            tauri::WebviewWindowBuilder::from_config(app.handle(), overlay_config)?.build()?;
+            let mut main_config = config.iter().find(|w| w.label == "main")
+                .ok_or_else(|| anyhow::anyhow!("Missing main window configuration"))?.clone();
+            main_config.visible = false;
+            let main = tauri::WebviewWindowBuilder::from_config(app.handle(), &main_config)?.build()?;
+            let handle = app.handle().clone();
+            main.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    if let Some(w) = handle.get_webview_window("main") {
+                        let _ = w.hide();
+                    }
                 }
+            });
+            build_tray(app.handle())?;
+            if !std::env::args().any(|a| a == "--hidden") {
+                main.show()?;
+                let _ = main.set_focus();
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            startup_ready,
             hotkey_status,
             save_settings,
             list_microphones,
@@ -212,6 +220,36 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
+    Ok(())
+}
+
+// Normal boot acknowledges the completed front-end handshake. In an explicit
+// test launch only, write an app-data marker so CI must prove real WebView IPC,
+// not merely that a background process survived. No audio or text is collected.
+#[tauri::command]
+fn startup_ready(window: tauri::WebviewWindow, dir: tauri::State<PathBuf>) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Startup acknowledgement is restricted to the main workspace".into());
+    }
+    let app = window.app_handle();
+    if app.try_state::<Arc<Mutex<Settings>>>().is_none()
+        || app.try_state::<History>().is_none()
+        || app.try_state::<Arc<DictationHub>>().is_none()
+        || app.try_state::<ActiveShortcut>().is_none()
+        || app.get_webview_window("overlay").is_none()
+    {
+        return Err("Desktop state is not initialized".into());
+    }
+    if std::env::args().any(|a| a == "--startup-check") {
+        let marker = serde_json::json!({
+            "pid": std::process::id(),
+            "version": env!("CARGO_PKG_VERSION"),
+            "frontendReady": true
+        });
+        let tmp = dir.join("startup-check.tmp");
+        std::fs::write(&tmp, marker.to_string()).map_err(|e| e.to_string())?;
+        std::fs::rename(tmp, dir.join("startup-check.json")).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 

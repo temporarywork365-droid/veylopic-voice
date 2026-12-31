@@ -1040,9 +1040,13 @@ async function boot() {
     "change",
     applyTheme,
   );
+  // The real native desktop smoke test waits for this IPC round trip only
+  // after settings, packs, rendering and event subscriptions have succeeded.
+  await invoke("startup_ready");
+  app.dataset.startupReady = "true";
 }
 boot().catch((e) => {
-  app.textContent =
-    "OpenFlow could not initialize the native desktop connection. " +
-    errorText(e);
+  app.innerHTML = '<main class="startup-failure"><section class="card"><h1>OpenFlow couldn’t start</h1><p>The desktop connection is not ready. Please retry or restart OpenFlow.</p><p id="startup-detail" role="alert"></p><button class="primary" id="startup-retry">Retry</button></section></main>';
+  $("startup-detail")!.textContent = errorText(e);
+  $("startup-retry")!.addEventListener("click", () => location.reload());
 });

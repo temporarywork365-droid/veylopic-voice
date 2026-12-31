@@ -1,8 +1,10 @@
-# OpenFlow 0.2.1 — Voice workspace
+# OpenFlow 0.2.2 — Voice workspace
 
 A local-first, open-source Tauri desktop dictation app. Hold the global shortcut in a target app, speak, then release. Or record **inside OpenFlow** and review your editable draft before copying/exporting. English, Hindi and Hinglish use Telegram's TinyASR on the CPU. Audio does not leave the computer.
 
 ## What's new
+
+- 0.2.2: Desktop startup state is registered before loading either webview. Actual native frontend completion is checked by the Windows workflow, including settings, model catalog, event listeners and a readiness IPC acknowledgement. Physical microphone and external app typing still require real device tests.
 
 - 0.2.1: Neutral black/white themes, monochrome mark and overlay, smooth navigation and control transitions. Reduced-motion preference disables animations.
 

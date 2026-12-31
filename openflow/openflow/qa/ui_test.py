@@ -23,7 +23,12 @@ mock=r"""
  switch(cmd){
  case 'plugin:dialog|open':return window.__test.dialogPath??null;
  case 'plugin:dialog|save':return window.__test.savePath??null;
- case 'get_settings':return structuredClone(settings);
+ case 'get_settings':
+   if(new URL(location.href).searchParams.has('startup-error')&&!sessionStorage.getItem('startup-retried')){
+     sessionStorage.setItem('startup-retried','yes');throw Error('state not managed for field state on command get_settings');
+   }
+   return structuredClone(settings);
+ case 'startup_ready':return null;
  case 'hotkey_status':return window.__test.hotkeyReady;
  case 'list_packs':return structuredClone(packs);
  case 'save_settings':if(args.settings.hotkey==='bad')throw Error('Invalid hotkey');Object.assign(settings,args.settings);settings.ai_key_set=!!settings.ai_key;settings.ai_key='';return null;
@@ -62,6 +67,8 @@ with sync_playwright() as p:
  page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
  page.add_init_script(mock);url=os.environ.get('OPENFLOW_URL','http://127.0.0.1:4193');page.goto(url);wait(page,'Speak naturally.');page.screenshot(path=str(out/'dashboard-light.png'),full_page=True)
  check('dashboard engine readiness',page.locator('.top-actions .badge').inner_text()=='Engine ready')
+ page.wait_for_function("document.querySelector('#app').dataset.startupReady==='true'")
+ check('boot handshake follows settings packs and subscriptions',page.evaluate("(()=>{const c=window.__test.calls.map(x=>x.cmd);return c.indexOf('get_settings')>=0&&c.indexOf('list_packs')>c.indexOf('get_settings')&&c.indexOf('startup_ready')>c.lastIndexOf('plugin:event|listen')})()"))
  button(page,'Start recording').click();button(page,'Stop recording').wait_for();check('start recording state',page.locator('#mic-preview').inner_text()=='Mock live words')
  button(page,'Stop recording').click();page.wait_for_function("document.querySelector('#transcript').value==='A private recording draft.'");check('home stop stays preview (no paste)',page.evaluate("window.__test.calls.filter(c=>c.cmd==='stop_dictation').at(-1).args.insert") is False)
  button(page,'Start recording').click();button(page,'Cancel').click();wait(page,'Recording cancelled.');check('cancel invoked',page.evaluate("window.__test.calls.filter(c=>c.cmd==='cancel_dictation').length") == 1)
@@ -119,6 +126,10 @@ with sync_playwright() as p:
  vals=page.evaluate("Array.from(document.querySelectorAll('body,aside,main,.card,.badge,.primary,.nav,.mic-button')).flatMap(x=>{const s=getComputedStyle(x);return [s.color,s.backgroundColor,s.borderColor]})")
  check('dark theme uses neutral palette',is_gray(vals),str(vals[:5]))
  page.emulate_media(reduced_motion='reduce');button(page,'History').click();check('reduced-motion disables transitions',page.locator('.nav').first.evaluate("(e)=>getComputedStyle(e).transitionDuration")=='0s')
+ error_page=ctx.new_page();error_page.add_init_script(mock);error_page.goto(url+'/?startup-error=1');wait(error_page,'OpenFlow couldn’t start')
+ check('startup failure is readable and does not acknowledge ready',error_page.locator('#startup-detail').inner_text().find('state not managed')>=0 and error_page.evaluate("!window.__test.calls.some(c=>c.cmd==='startup_ready')"))
+ button(error_page,'Retry').click();error_page.wait_for_function("document.querySelector('#app').dataset.startupReady==='true'")
+ check('retry reload recovers startup',error_page.evaluate("window.__test.calls.some(c=>c.cmd==='startup_ready')"))
  check('no browser JavaScript errors',not errors,str(errors));browser.close()
 (out/'ui-results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
 print(json.dumps({'passed':sum(x['passed'] for x in results),'total':len(results),'failed':[x for x in results if not x['passed']]},ensure_ascii=False,indent=2))

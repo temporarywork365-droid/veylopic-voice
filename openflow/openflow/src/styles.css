@@ -1175,3 +1175,8 @@ button { transition: background .18s var(--ease), color .18s var(--ease), border
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important;}}
 
 .theme-switch, .theme-switch * { transition:none!important; }
+
+/* Recoverable desktop startup error */
+.startup-failure { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.startup-failure .card { width: min(100%, 560px); padding: 28px; }
+#startup-detail { overflow-wrap: anywhere; }
