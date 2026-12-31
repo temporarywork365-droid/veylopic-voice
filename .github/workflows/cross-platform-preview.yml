@@ -1,0 +1,232 @@
+name: Veylopic Voice macOS and Linux preview
+on:
+  push:
+    branches: [openflow-v0.2.1-review]
+    paths: ['.github/workflows/cross-platform-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: veylopic-voice-cross-preview
+  cancel-in-progress: false
+env:
+  PREVIEW_SHA: a612ce0aa40b1c6c3a71606e3ccf464cdb9901de
+  PREVIEW_TAG: v0.2.4-preview
+  CARGO_INCREMENTAL: '0'
+jobs:
+  build:
+    name: Build and test ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            platform: linux
+            label: Linux x64
+            arch: x64
+            machine: x86_64
+          - runner: macos-15
+            platform: macos
+            label: macOS Apple Silicon
+            arch: arm64
+            machine: arm64
+          - runner: macos-15-intel
+            platform: macos
+            label: macOS Intel
+            arch: x64
+            machine: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: openflow/openflow
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a612ce0aa40b1c6c3a71606e3ccf464cdb9901de
+          persist-credentials: false
+      - name: Verify release source and architecture
+        run: |
+          test "$(git rev-parse HEAD)" = "$PREVIEW_SHA"
+          test "$(uname -m)" = "${{ matrix.machine }}"
+      - name: Install Linux system dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev libssl-dev patchelf libfuse2 file xvfb xauth dbus-x11 xdg-utils
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: openflow/openflow/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run build
+      - name: Verify exact pinned speech model fixtures
+        run: |
+          python3 - <<'PY'
+          import os,pathlib,urllib.request,hashlib
+          base='https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/'
+          dest=pathlib.Path(os.environ['RUNNER_TEMP'])/'voice-model-fixtures';dest.mkdir(exist_ok=True)
+          models={'silero_vad.onnx.gz':'4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13','tinypar.tpar.gz':'cc84c450dd4e4fd84932e09f1e4154cced22ce2026a2e949d26ceeca072a4d50','en-ru-uk.tzf.gz':'5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53','hi-mr-ur.tzf.gz':'e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed'}
+          for name,digest in models.items():
+              p=dest/name
+              urllib.request.urlretrieve(base+name,p)
+              assert hashlib.sha256(p.read_bytes()).hexdigest()==digest,name
+          with open(os.environ['GITHUB_ENV'],'a') as f:f.write(f'OPENFLOW_TEST_WEIGHTS={dest}\n')
+          PY
+      - name: Real speech and backend regression tests
+        run: cargo test --manifest-path qa/core/Cargo.toml --locked --lib -- --test-threads=1
+      - name: Desktop Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+      - name: Recover ephemeral test build space
+        run: |
+          cargo clean --manifest-path qa/core/Cargo.toml
+          cargo clean --manifest-path src-tauri/Cargo.toml
+      - name: Build Linux packages
+        if: matrix.platform == 'linux'
+        run: npm run tauri build -- --bundles deb,appimage
+      - name: Build ad-hoc signed, non-notarized macOS DMG
+        if: matrix.platform == 'macos'
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+        run: npm run tauri build -- --bundles app,dmg
+      - name: Prepare native startup verifier
+        run: |
+          cat > "$RUNNER_TEMP/verify_startup.py" <<'PY'
+          import os,sys,pathlib,subprocess,time,json,signal,tempfile,platform
+          command=[str(pathlib.Path(sys.argv[1]).resolve()),'--startup-check']
+          for attempt in range(1,4):
+              env=os.environ.copy()
+              with tempfile.TemporaryDirectory(prefix='voice-startup-') as tmp:
+                  if platform.system()=='Linux':
+                      env['XDG_DATA_HOME']=tmp
+                      env['XDG_CONFIG_HOME']=str(pathlib.Path(tmp)/'config')
+                      env['XDG_CACHE_HOME']=str(pathlib.Path(tmp)/'cache')
+                      marker=pathlib.Path(tmp)/'org.openflow.desktop/startup-check.json'
+                  else:
+                      marker=pathlib.Path.home()/'Library/Application Support/org.openflow.desktop/startup-check.json'
+                  marker.unlink(missing_ok=True)
+                  p=subprocess.Popen(command,env=env,start_new_session=True)
+                  try:
+                      until=time.monotonic()+60
+                      while not marker.exists() and time.monotonic()<until:
+                          if p.poll() is not None:raise RuntimeError(f'Exited before IPC: {p.returncode}')
+                          time.sleep(.25)
+                      assert marker.is_file(),'No actual UI handshake'
+                      ready=json.loads(marker.read_text())
+                      assert ready.get('version')=='0.2.4' and ready.get('frontendReady') is True,ready
+                      assert ready.get('pid')==p.pid or (platform.system()=='Linux' and os.getpgid(ready['pid'])==p.pid),ready
+                      time.sleep(2)
+                      assert p.poll() is None,'Exited after handshake'
+                      print(f'Native frontend launch {attempt} passed; mic/hotkey not exercised.',flush=True)
+                  finally:
+                      if p.poll() is None:
+                          os.killpg(p.pid,signal.SIGTERM)
+                          try:p.wait(timeout=8)
+                          except subprocess.TimeoutExpired:os.killpg(p.pid,signal.SIGKILL);p.wait()
+                      marker.unlink(missing_ok=True)
+          PY
+      - name: Install Debian package and verify three native WebView launches
+        if: matrix.platform == 'linux'
+        run: |
+          deb=(src-tauri/target/release/bundle/deb/*.deb)
+          test "${#deb[@]}" -eq 1 && test -f "${deb[0]}"
+          sudo dpkg -i "${deb[0]}"
+          command -v openflow
+          dbus-run-session -- xvfb-run -a env GDK_BACKEND=x11 python3 "$RUNNER_TEMP/verify_startup.py" "$(command -v openflow)"
+      - name: Extract AppImage and verify three native WebView launches
+        if: matrix.platform == 'linux'
+        run: |
+          appimage=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          test "${#appimage[@]}" -eq 1 && test -f "${appimage[0]}"
+          appimage="$(realpath "${appimage[0]}")"
+          temp="$RUNNER_TEMP/voice-appimage-test"
+          mkdir -p "$temp"
+          cd "$temp"
+          "$appimage" --appimage-extract >/dev/null
+          test -x squashfs-root/AppRun
+          dbus-run-session -- xvfb-run -a env GDK_BACKEND=x11 APPDIR="$temp/squashfs-root" python3 "$RUNNER_TEMP/verify_startup.py" "$temp/squashfs-root/AppRun"
+      - name: Mount DMG and verify three native WebView launches
+        if: matrix.platform == 'macos'
+        run: |
+          dmg=(src-tauri/target/release/bundle/dmg/*.dmg)
+          test "${#dmg[@]}" -eq 1 && test -f "${dmg[0]}"
+          mount="$RUNNER_TEMP/voice-dmg"
+          mkdir -p "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "${dmg[0]}"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/Veylopic Voice.app"
+          test -d "$app"
+          codesign --verify --deep --strict "$app"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
+          file "$app/Contents/MacOS/$exe"
+          python3 "$RUNNER_TEMP/verify_startup.py" "$app/Contents/MacOS/$exe"
+      - name: Collect exact tested installer files and checksums
+        run: |
+          mkdir -p "$RUNNER_TEMP/voice-release"
+          if [ "${{ matrix.platform }}" = linux ]; then
+            cp src-tauri/target/release/bundle/deb/*.deb "$RUNNER_TEMP/voice-release/veylopic-voice-v0.2.4-linux-x64.deb"
+            cp src-tauri/target/release/bundle/appimage/*.AppImage "$RUNNER_TEMP/voice-release/veylopic-voice-v0.2.4-linux-x64.AppImage"
+          else
+            cp src-tauri/target/release/bundle/dmg/*.dmg "$RUNNER_TEMP/voice-release/veylopic-voice-v0.2.4-macos-${{ matrix.arch }}.dmg"
+          fi
+          python3 - <<'PY'
+          import os,pathlib,hashlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'voice-release'
+          files=sorted(root.iterdir())
+          assert files and all(x.is_file() and x.stat().st_size>0 for x in files)
+          (root/'SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt').write_text(''.join(f'{hashlib.sha256(x.read_bytes()).hexdigest()}  {x.name}\n' for x in files))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veylopic-voice-preview-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/voice-release/*
+          if-no-files-found: error
+          retention-days: 5
+  publish:
+    name: Publish only verified Mac and Linux installers
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: veylopic-voice-preview-*
+          path: assets
+          merge-multiple: true
+      - name: Verify artifact contents, exact release tag, and upload without overwriting
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$PREVIEW_TAG" --jq .object.sha)" = "$PREVIEW_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIEW_TAG" --jq '.draft == false and .prerelease == true')" = true
+          cd assets
+          sha256sum -c SHA256SUMS-*.txt
+          for file in veylopic-voice-v0.2.4-linux-x64.deb veylopic-voice-v0.2.4-linux-x64.AppImage veylopic-voice-v0.2.4-macos-arm64.dmg veylopic-voice-v0.2.4-macos-x64.dmg; do
+            test -s "$file"
+            digest="sha256:$(sha256sum "$file" | cut -d ' ' -f1)"
+            previous="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIEW_TAG" --jq ".assets[] | select(.name == \"$file\") | .digest")"
+            if [ -z "$previous" ]; then gh release upload "$PREVIEW_TAG" "$file" --repo "$GITHUB_REPOSITORY"; else test "$previous" = "$digest"; fi
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIEW_TAG" --jq ".assets[] | select(.name == \"$file\") | .digest")" = "$digest"
+          done
+          cat SHA256SUMS-*.txt > veylopic-voice-v0.2.4-mac-linux-SHA256SUMS.txt
+          manifest=veylopic-voice-v0.2.4-mac-linux-SHA256SUMS.txt
+          digest="sha256:$(sha256sum "$manifest" | cut -d ' ' -f1)"
+          previous="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIEW_TAG" --jq ".assets[] | select(.name == \"$manifest\") | .digest")"
+          if [ -z "$previous" ]; then gh release upload "$PREVIEW_TAG" "$manifest" --repo "$GITHUB_REPOSITORY"; else test "$previous" = "$digest"; fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIEW_TAG" --jq ".assets[] | select(.name == \"$manifest\") | .digest")" = "$digest"
+          # Keep existing Windows download/notes/rights; add one platform section.
+          gh release view "$PREVIEW_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+          python3 - <<'PY'
+          import os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'notes.md'
+          old=p.read_text()
+          marker='## macOS and Linux preview downloads'
+          if marker not in old:
+              p.write_text(old+'\n\n'+marker+'\n\n- macOS Apple Silicon: `veylopic-voice-v0.2.4-macos-arm64.dmg`\n- macOS Intel: `veylopic-voice-v0.2.4-macos-x64.dmg`\n- Linux x86-64 (built on Ubuntu 22.04): `veylopic-voice-v0.2.4-linux-x64.deb` or `.AppImage`. Choose one.\n- SHA-256 values: `veylopic-voice-v0.2.4-mac-linux-SHA256SUMS.txt`. Verify checksums and scan before use.\n\nThese bundles were built from the same exact v0.2.4 source commit as Windows. Speech/backend and Rust suites plus three real native frontend launches for each package passed in hosted CI. Physical microphones, global hotkeys, target-field insertion and upgrades remain unverified. macOS builds are ad-hoc signed, not Developer ID signed or notarized; do not bypass system security warnings. Linux startup was checked under X11; Wayland and other distributions are unverified.\n')
+          PY
+          gh release edit "$PREVIEW_TAG" --repo "$GITHUB_REPOSITORY" --title 'Veylopic Voice v0.2.4 — Desktop Preview' --notes-file "$RUNNER_TEMP/notes.md" --prerelease
